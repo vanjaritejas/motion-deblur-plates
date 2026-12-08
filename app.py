@@ -62,12 +62,14 @@ def api_deblur():
     plates = None
     if ocr.available():
         before, after = ocr.read_plate(img), ocr.read_plate(out)
-        pick = "deblurred" if (after.text and after.conf >= before.conf) or not before.text else "input"
-        plates = {
-            "input": {"text": before.text, "raw": before.raw, "conf": round(before.conf, 2)},
-            "deblurred": {"text": after.text, "raw": after.raw, "conf": round(after.conf, 2)},
-            "best": pick,
-        }
+        def key(r):  # prefer readings that fit the plate format, then confidence
+            return (bool(r.text), r.valid, r.conf)
+        pick = "deblurred" if key(after) >= key(before) else "input"
+
+        def info(r):
+            return {"text": r.text, "raw": r.raw, "ocr_text": r.ocr_text, "conf": round(r.conf, 2),
+                    "valid": r.valid, "corrected": r.corrected}
+        plates = {"input": info(before), "deblurred": info(after), "best": pick}
         img_show, out_show = ocr.draw(img, before, (0, 160, 255)), ocr.draw(out, after)
     else:
         img_show, out_show = img, out

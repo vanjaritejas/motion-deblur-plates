@@ -76,7 +76,7 @@
     <div id="plate" hidden>
       <div class="read" id="readIn"><div class="lbl">Plate read from input</div><div class="txt"></div><div class="meta"></div></div>
       <div class="read" id="readOut"><div class="lbl">Plate read after deblur</div><div class="txt"></div><div class="meta"></div></div>
-      <p class="note">OCR can be confidently wrong on heavily blurred plates. Check the image yourself before relying on a reading.</p>
+      <p class="note">Readings are checked against the Indian plate format (e.g. MH 12 AB 1234) and repaired where a look-alike character or edge ghost breaks it. OCR can still be confidently wrong on heavily blurred plates, so check the image yourself before relying on a reading.</p>
     </div>
   </section>
 </main>
@@ -118,7 +118,15 @@ function showRead(el, r, best) {
   const t = el.querySelector('.txt');
   t.textContent = r.text || 'no plate text found';
   t.className = 'txt' + (r.text ? '' : ' none');
-  el.querySelector('.meta').textContent = r.text ? `confidence ${Math.round(r.conf * 100)}%` + (best ? '  · best reading' : '') : '';
+  let meta = '';
+  if (r.text) {
+    meta = `confidence ${Math.round(r.conf * 100)}%`;
+    if (r.corrected) meta += ` · fixed to plate format (OCR read ${r.ocr_text})`;
+    else if (r.valid) meta += ' · matches plate format';
+    else meta += ' · does not match plate format';
+    if (best) meta += ' · best reading';
+  }
+  el.querySelector('.meta').textContent = meta;
   el.classList.toggle('best', !!best && !!r.text);
 }
 function showPlates(p) {

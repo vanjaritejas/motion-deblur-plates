@@ -17,4 +17,7 @@ if __name__ == "__main__":
     cv2.imwrite("samples/plate_sharp.png", sharp)
     for L, a in [(15, 0), (25, 0), (20, 10), (35, 0)]:
         cv2.imwrite(f"samples/plate_blur_L{L}_A{a}.png", apply_blur(sharp, L, a, noise=0.005))
+    # a hard case where raw OCR misreads J as 3 and the plate-format check repairs it
+    cv2.imwrite("samples/plate_blur_L45_A0.png",
+                apply_blur(make_plate("GJ 55 BV 2028"), 45, 0, noise=0.005, seed=4450))
     print("wrote samples/")

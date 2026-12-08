@@ -4,7 +4,7 @@ When a car drives past a camera fast, its number plate smears into an unreadable
 
 ![Before and after: blurred plates that OCR cannot read become readable after deblurring](docs/hero.png)
 
-**Headline result (320 synthetic test images):** exact plate reads go from **38% → 98%**, and characters read correctly from **51% → 99.7%**. At 35px of blur and longer, no blurred plate was read correctly. After deblurring, 84–100% were.
+**Headline result (320 synthetic test images):** exact plate reads go from **38% → 98%** with deblurring alone, and to **100%** after a plate-format check repairs OCR slips. On a held-out set of 320 images with plate numbers never used during development, the full pipeline reads **99.7%** of plates correctly. At 35px of blur and longer, no blurred plate was read correctly.
 
 No neural network and no training: the whole pipeline is classical signal processing (NumPy + OpenCV), and takes ~76 ms per 640×240 image on an Apple M5.
 
@@ -18,7 +18,8 @@ No neural network and no training: the whole pipeline is classical signal proces
 2. **Spectrum.** In the frequency domain, that line kernel becomes a sinc function. Its zeros show up as evenly spaced dark stripes, perpendicular to the motion.
 3. **Cepstrum.** Taking the inverse FFT of the log spectrum turns those regular stripes into a single dark peak. The **peak's distance from the centre is the blur length, and its direction is the blur angle**. One peak search, refined to sub-pixel accuracy, gives both. This is *blind* estimation: no information about the camera or the car is needed.
 4. **Estimated kernel.** The line kernel is rebuilt from (L, θ).
-5. **Deconvolution and OCR.** A Laplacian-regularised Wiener filter (constrained least squares) inverts the blur in each colour channel. The edges are tapered first to limit ringing from the FFT's wrap-around. Regularisation grows with blur length, because longer blurs destroy more frequencies. Apple Vision OCR then reads the plate from both the input and the output, and the app shows the more confident reading.
+5. **Deconvolution and OCR.** A Laplacian-regularised Wiener filter (constrained least squares) inverts the blur in each colour channel. The edges are tapered first to limit ringing from the FFT's wrap-around. Regularisation grows with blur length, because longer blurs destroy more frequencies. Apple Vision OCR then reads the plate from both the input and the output.
+6. **Plate-format check.** Each reading is checked against the Indian plate format and repaired when a look-alike character or a ringing ghost breaks it (details [below](#plate-format-check)). The app shows the reading that fits the format, preferring the more confident one.
 
 ## Results
 
@@ -43,9 +44,26 @@ All numbers come from [`scripts/benchmark.py`](scripts/benchmark.py). The raw pe
 | 50px | 0% → **97%** | 0% → 100% | 15.0 → 17.8 | 0.73 → 0.62 | 0.17px / 0.0° | 1/32 |
 | **All** | **38% → 98%** | **51% → 99.7%** | | | **max 0.6px** | **7/320** |
 
-\* OCR returned a wrong plate with ≥ 90% confidence. This is the dangerous case, because nothing about the output warns you. All 7 wrong reads in the test set were confident ones.
+The table shows raw OCR, before the plate-format check. \* "Confidently wrong" means OCR returned a wrong plate with ≥ 90% confidence. This is the dangerous case, because nothing about the output warns you. All 7 wrong reads were confident ones, and the format check repairs all 7 (next section).
 
 **By angle** (all lengths combined), exact reads after deblurring: 0° 95%, 10° 100%, 20° 96%, 30° 100%. The angle has little effect.
+
+### Plate-format check
+
+Indian plates follow `SS DD LLL NNNN`: a state code from a fixed list (MH, DL, KA, …), a 1–2 digit district number, a 0–3 letter series, and 4 digits. [`deblur/plate_format.py`](deblur/plate_format.py) looks for the cheapest way to make a reading fit that format, using only two kinds of repair:
+- **Look-alike swaps** between visually similar characters, by position: a `3` in a letter slot becomes `J`, an `O` in a state code becomes `D`, a `C` becomes `G`.
+- **Trimming ghost characters** (up to 2) from either end of the reading.
+
+Each repair has a cost. A reading that already fits is never changed, and a reading that can't be made to fit cheaply is flagged as invalid rather than guessed.
+
+| Test set | Blurred | Deblurred (raw OCR) | **+ format check** | Correct reads broken by the check |
+|---|---|---|---|---|
+| Main set (320 images) | 38% | 97.8% | **100%** (7/7 repaired) | 0 |
+| **Held-out set** (320 images, new plate numbers) | 42% | 98.4% | **99.7%** (4/5 repaired) | 0 |
+
+The repair rules were designed after looking at the main set's 7 failures, so the main-set 100% is in-sample. The **held-out set is the fair number.** It uses 8 new plate numbers (`--seed 2026`), and the rules weren't tuned on it.
+
+**The one held-out failure** shows the risk of repairing readings. OCR read `UP44CU8815` as `OP44CU8815`. The check "repaired" it to `OR44CU8815`, because `OR` (Odisha's old code) is also a valid state code and `P`/`R` look alike. The result is still a confident wrong answer. I left this case unfixed on purpose: tuning the rules to it would make the held-out set no longer held-out.
 
 ### Blur estimation
 
@@ -83,13 +101,11 @@ The regularisation strength trades noise and ringing (too little) against softne
 
 ### Failure cases
 
-![The four most confident wrong readings](docs/failures.png)
+![All 7 raw-OCR failures on the main set, and the plate-format check repairing each one](docs/failures.png)
 
-All 7 failures happen at 40–50px blur (4 at 0°, 3 at 20°) and follow two patterns:
+All 7 raw-OCR failures happen at 40–50px blur (4 at 0°, 3 at 20°) and follow two patterns, both handled by the format check:
 - **Ghost characters.** Ringing at the right end of the plate looks like extra glyphs: `DL81XV1013` → `DL81XV101311`, `MH72EK6867` → `MH72EK6867L`.
 - **Look-alike glyphs.** Residual blur swaps similar shapes, mostly in the first two letters: `GJ` → `G3`, `CJ` or `CU`, and `DL` → `OL`.
-
-Checking readings against the known plate format (for India: 2 letters, 2 digits, 1–3 letters, 4 digits) would catch both patterns. That check isn't built yet.
 
 ## Web app
 
@@ -100,7 +116,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 - Drag and drop, click to choose, or paste an image. There are sample plates built in.
 - See the blurred input and the deblurred result side by side, with the plate boxed on each.
-- Plate readings for both images, with confidence scores; the better one is highlighted.
+- Plate readings for both images, with confidence scores and the result of the format check (for example "fixed to plate format (OCR read G355BV2028)"). The better reading is highlighted. Try the `L45_A0` sample to see a repair.
 - Length, angle and smoothing sliders to override auto-detection; results update live.
 - Download the clean result (without the boxes).
 
@@ -110,7 +126,9 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install matplotlib
 .venv/bin/python make_samples.py          # sample images for the app
 .venv/bin/python evaluate.py              # quick estimation + PSNR check (seconds)
-.venv/bin/python scripts/benchmark.py     # full benchmark -> results/*.csv (~3 min)
+.venv/bin/pip install pytest && .venv/bin/python -m pytest -q tests   # plate-format tests
+.venv/bin/python scripts/benchmark.py     # main benchmark -> results/benchmark.csv, noise.csv (~3 min)
+.venv/bin/python scripts/benchmark.py --seed 2026   # held-out plates -> results/benchmark_seed2026.csv
 .venv/bin/python scripts/make_figures.py  # all figures -> docs/*.png
 ```
 
@@ -119,6 +137,8 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 deblur/core.py           blur estimation (cepstrum), PSF, Wiener/CLS deconvolution
 deblur/ocr.py            Apple Vision OCR, plate selection, look-alike letter mapping, metrics
+deblur/plate_format.py   Indian plate-format check and repair
+tests/                   unit tests for the format check
 app.py, templates/       Flask web app
 scripts/benchmark.py     full benchmark -> results/*.csv
 scripts/make_figures.py  README figures -> docs/*.png
@@ -132,10 +152,12 @@ make_samples.py          synthetic plate generator
 - It assumes **one straight, uniform blur** over the whole image. With real photos, crop to the plate before deblurring.
 - Noise above ~1% breaks automatic blur estimation (see above).
 - The OCR uses Apple Vision, so it is **macOS only**. Deblurring itself works on any OS.
+- The format check assumes **Indian plates**, and can turn a wrong reading into a different valid-looking wrong reading (see the held-out failure above).
 
 ## Next steps
 
-- Check plate readings against the plate-number format, to catch ghost and look-alike characters
+- Use OCR's alternative candidates (Vision returns several per line) to break ties like `OR` vs `UP`, instead of relying on the format alone
+- Plate formats for other countries (the format check is India-only)
 - Test on real blurred photos (e.g. the blur subset of the CCPD dataset)
 - Plate detector (YOLO) to crop automatically before deblurring
 - Estimation that holds up under noise (denoise first, or average the cepstrum over several crops)

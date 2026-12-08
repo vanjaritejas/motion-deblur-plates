@@ -19,7 +19,7 @@ from make_samples import make_plate
 
 # ---- style (reference palette, light surface) ------------------------------
 SURFACE, TEXT, TEXT2, GRID = "#ffffff", "#191919", "#666666", "#e6e6e6"
-BLUE, GRAY = "#257de0", "#9c9c9c"       # deblurred = series-1, blurred = neutral baseline
+BLUE, ORANGE, GRAY = "#257de0", "#f47230", "#9c9c9c"  # final = series-1, raw OCR = series-2, blurred = baseline
 GOOD, BAD = "#008a17", "#d03b3b"
 plt.rcParams.update({
     "figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "savefig.facecolor": SURFACE,
@@ -80,9 +80,16 @@ def mean(col):
     return lambda rs: np.mean([r[col] for r in rs])
 
 
-def line_pair(ax, x, yb, yd, fmt="{:.0f}%"):
+def line_pair(ax, x, yb, yd, fmt="{:.0f}%", yf=None):
     ax.plot(x, yb, "-o", color=GRAY, label="Blurred input", markeredgecolor=SURFACE, markeredgewidth=2)
-    ax.plot(x, yd, "-o", color=BLUE, label="After deblurring", markeredgecolor=SURFACE, markeredgewidth=2)
+    if yf is None:
+        ax.plot(x, yd, "-o", color=BLUE, label="After deblurring", markeredgecolor=SURFACE, markeredgewidth=2)
+    else:  # raw OCR underneath, format-checked result on top: orange shows only where the check helped
+        ax.plot(x, yd, "-o", color=ORANGE, label="After deblurring (raw OCR)",
+                markeredgecolor=SURFACE, markeredgewidth=2)
+        ax.plot(x, yf, "-o", color=BLUE, label="+ plate-format check", markeredgecolor=SURFACE,
+                markeredgewidth=2)
+        yd = yf
     # selective direct labels: last point of each series
     ax.annotate(fmt.format(yd[-1]), (x[-1], yd[-1]), xytext=(8, 0), textcoords="offset points",
                 va="center", color=TEXT, fontsize=10)
@@ -179,13 +186,15 @@ def ocr_accuracy():
     fig, axs = plt.subplots(1, 2, figsize=(13, 4.2))
     x, yb = by(bench, "length", exact("read_blur"))
     _, yd = by(bench, "length", exact("read_deblur"))
-    line_pair(axs[0], x, yb, yd)
+    _, yf = by(bench, "length", exact("fixed_deblur"))
+    line_pair(axs[0], x, yb, yd, yf=yf)
     axs[0].set_title("Plates read exactly right")
     axs[0].set_xlabel("Motion blur length (px)"); axs[0].set_ylabel("% of plates")
     axs[0].set_ylim(-4, 108); axs[0].set_xticks(x)
     x, cb = by(bench, "length", lambda rs: 100 * np.mean([r["char_blur"] for r in rs]))
     _, cd = by(bench, "length", lambda rs: 100 * np.mean([r["char_deblur"] for r in rs]))
-    line_pair(axs[1], x, cb, cd)
+    _, cf = by(bench, "length", lambda rs: 100 * np.mean([r["char_fixed_deblur"] for r in rs]))
+    line_pair(axs[1], x, cb, cd, yf=cf)
     axs[1].set_title("Characters read correctly")
     axs[1].set_xlabel("Motion blur length (px)"); axs[1].set_ylabel("% of characters")
     axs[1].set_ylim(-4, 108); axs[1].set_xticks(x)
@@ -273,19 +282,17 @@ def smoothing():
 
 # ---- 8. failure cases ------------------------------------------------------
 def failures():
-    plates = {}
-    from scripts.benchmark import PLATES
-    for p in PLATES:
-        plates[p.replace(" ", "")] = p
+    def spaced(t):  # benchmark plates are always SS DD LL NNNN
+        return f"{t[:2]} {t[2:4]} {t[4:6]} {t[6:]}"
     bad = [r for r in bench if r["read_deblur"] != r["plate"]]
     bad.sort(key=lambda r: -r["conf_deblur"])
-    bad = bad[:4]
+    bad = bad[:8]
     if not bad:
         return
     fig, axs = plt.subplots(len(bad), 2, figsize=(11, 2.1 * len(bad)), squeeze=False)
     for row, r in enumerate(bad):
         L, A, i = int(r["length"]), int(r["angle"]), int(r["idx"])
-        sharp = make_plate(plates[r["plate"]])
+        sharp = make_plate(spaced(r["plate"]))
         b = apply_blur(sharp, L, A, noise=r["noise"], seed=i * 1000 + L * 10 + A)
         out, est = deblur(b)
         for col, (img, title) in enumerate([(b, f"Blurred: {L}px at {A}°"),
@@ -295,10 +302,13 @@ def failures():
             for s in ax.spines.values():
                 s.set_visible(False)
             ax.set_title(title, fontsize=11, fontweight="normal", color=TEXT2)
+        fixed_ok = r["fixed_deblur"] == r["plate"]
+        axs[row, 0].text(0.5, -0.08, f"truth {r['plate']}", transform=axs[row, 0].transAxes,
+                         ha="center", va="top", family="monospace", fontweight="bold", color=TEXT)
         axs[row, 1].text(0.5, -0.08,
-                         f"truth {r['plate']}   OCR {r['read_deblur'] or '-'}  ({r['conf_deblur']*100:.0f}% conf.)",
+                         f"OCR {r['read_deblur'] or '-'} ✗  →  format check {r['fixed_deblur']} {'✓' if fixed_ok else '✗'}",
                          transform=axs[row, 1].transAxes, ha="center", va="top",
-                         family="monospace", fontweight="bold", color=BAD)
+                         family="monospace", fontweight="bold", color=GOOD if fixed_ok else BAD)
     fig.subplots_adjust(hspace=0.55, wspace=0.04)
     save(fig, "failures.png")
 

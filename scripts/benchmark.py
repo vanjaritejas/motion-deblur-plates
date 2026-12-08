@@ -4,9 +4,11 @@ Grid: 8 random plates x 10 blur lengths x 4 angles (0.5% noise) = 320 images,
 plus a noise study (25 px blur, 5 noise levels, 8 plates x 2 angles).
 For every image we record blur-estimation error, PSNR/SSIM and the OCR reading
 of both the blurred and the deblurred image.
-Run from the repo root:  .venv/bin/python scripts/benchmark.py
+Run from the repo root:
+    .venv/bin/python scripts/benchmark.py                 # main set (plate seed 7)
+    .venv/bin/python scripts/benchmark.py --seed 2026     # held-out plates
 """
-import csv, os, random, sys, time
+import argparse, csv, os, random, sys, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cv2, numpy as np
@@ -29,12 +31,13 @@ def ssim(a, b):
     return float(m.mean())
 
 
-rng = random.Random(7)
 LET = "ABCDEFGHJKLMNPRSTUVWXYZ"
-def rand_plate():
-    return (f"{rng.choice(['MH','DL','KA','TN','GJ','UP'])} {rng.randint(1,99):02d} "
-            f"{rng.choice(LET)}{rng.choice(LET)} {rng.randint(0,9999):04d}")
-PLATES = [rand_plate() for _ in range(8)]
+
+
+def make_plates(seed, n=8):
+    rng = random.Random(seed)
+    return [f"{rng.choice(['MH','DL','KA','TN','GJ','UP'])} {rng.randint(1,99):02d} "
+            f"{rng.choice(LET)}{rng.choice(LET)} {rng.randint(0,9999):04d}" for _ in range(n)]
 
 
 def angle_err(a, b):
@@ -55,10 +58,13 @@ def run_one(plate, i, L, A, noise):
                 len_err=round(abs(est.length - L), 2), ang_err=round(angle_err(est.angle, A), 2),
                 psnr_blur=round(psnr(sharp, b), 2), psnr_deblur=round(psnr(sharp, out), 2),
                 ssim_blur=round(ssim(sharp, b), 4), ssim_deblur=round(ssim(sharp, out), 4),
-                read_blur=rb.text, conf_blur=round(rb.conf, 3),
-                read_deblur=rd.text, conf_deblur=round(rd.conf, 3),
-                char_blur=round(char_accuracy(rb.text, truth), 3),
-                char_deblur=round(char_accuracy(rd.text, truth), 3),
+                # read_* = raw OCR; fixed_* = after plate-format check/repair
+                read_blur=rb.ocr_text, fixed_blur=rb.text, conf_blur=round(rb.conf, 3),
+                read_deblur=rd.ocr_text, fixed_deblur=rd.text, conf_deblur=round(rd.conf, 3),
+                valid_deblur=int(rd.valid),
+                char_blur=round(char_accuracy(rb.ocr_text, truth), 3),
+                char_deblur=round(char_accuracy(rd.ocr_text, truth), 3),
+                char_fixed_deblur=round(char_accuracy(rd.text, truth), 3),
                 deblur_ms=round(ms, 1))
 
 
@@ -70,9 +76,15 @@ def write(path, rows):
 
 
 if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seed", type=int, default=7, help="seed for the random plate numbers")
+    args = ap.parse_args()
+    plates = make_plates(args.seed)
+    suffix = "" if args.seed == 7 else f"_seed{args.seed}"
     rows = [run_one(p, i, L, A, 0.005)
-            for L in range(5, 55, 5) for A in (0, 10, 20, 30) for i, p in enumerate(PLATES)]
-    write("results/benchmark.csv", rows)
-    rows = [run_one(p, i, 25, A, n)
-            for n in (0.0, 0.005, 0.01, 0.02, 0.04) for A in (0, 10) for i, p in enumerate(PLATES)]
-    write("results/noise.csv", rows)
+            for L in range(5, 55, 5) for A in (0, 10, 20, 30) for i, p in enumerate(plates)]
+    write(f"results/benchmark{suffix}.csv", rows)
+    if args.seed == 7:
+        rows = [run_one(p, i, 25, A, n)
+                for n in (0.0, 0.005, 0.01, 0.02, 0.04) for A in (0, 10) for i, p in enumerate(plates)]
+        write("results/noise.csv", rows)

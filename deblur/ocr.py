@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from . import plate_format
+
 try:
     import Vision
     from Foundation import NSData
@@ -33,8 +35,11 @@ class TextLine:
 
 @dataclass
 class PlateRead:
-    text: str = ""            # normalised plate string, e.g. "MH12AB1234"
+    text: str = ""            # final plate string, e.g. "MH12AB1234" (format-repaired)
     raw: str = ""             # what OCR literally returned
+    ocr_text: str = ""        # normalised OCR string before format repair
+    valid: bool = False       # fits the plate format (after repair)
+    corrected: bool = False   # format repair changed the reading
     conf: float = 0.0
     box: tuple[int, int, int, int] | None = None
     lines: list[TextLine] = field(default_factory=list)
@@ -92,14 +97,28 @@ def _plate_score(line: TextLine) -> float:
     return shape * line.conf * min(len(t), 10) / 10
 
 
-def read_plate(img: np.ndarray) -> PlateRead:
+def read_plate(img: np.ndarray, check_format: bool = True) -> PlateRead:
+    """OCR the image and return the most plate-like line. With check_format,
+    the reading is validated (and repaired if possible) against the Indian
+    plate format, and lines that fit the format are preferred."""
     lines = ocr(img)
     if not lines:
         return PlateRead(lines=lines)
-    best = max(lines, key=_plate_score)
-    if _plate_score(best) == 0:
+
+    def rank(line):
+        base = _plate_score(line)
+        if not check_format or base == 0:
+            return base, None
+        fr = plate_format.check(normalise(line.text))
+        return base + (1.0 if fr.valid else 0.0), fr
+
+    scored = [(rank(l), l) for l in lines]
+    (score, fr), best = max(scored, key=lambda t: t[0][0])
+    if score == 0:
         return PlateRead(lines=lines)
-    return PlateRead(text=normalise(best.text), raw=best.text, conf=best.conf,
+    t = normalise(best.text)
+    return PlateRead(text=fr.text if fr else t, raw=best.text, ocr_text=t, conf=best.conf,
+                     valid=bool(fr and fr.valid), corrected=bool(fr and fr.corrected),
                      box=best.box, lines=lines)
 
 
