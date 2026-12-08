@@ -271,10 +271,10 @@ def smoothing():
         ax.imshow(rgb(out[40:200])); ax.set_xticks([]); ax.set_yticks([]); ax.grid(False)
         for s in ax.spines.values():
             s.set_visible(False)
-        txt = read_plate(out).text
+        txt = read_plate(out, check_format=False).text  # raw OCR: this figure is about smoothing
         ok = txt == "UP32LN5180"
         ax.set_title(f"Smoothing {name}", fontsize=11, fontweight="normal", color=TEXT2)
-        ax.text(0.5, -0.08, f"OCR: {txt or 'nothing read'}  {'✓' if ok else '✗'}", transform=ax.transAxes,
+        ax.text(0.5, -0.08, f"raw OCR: {txt or 'nothing read'}  {'✓' if ok else '✗'}", transform=ax.transAxes,
                 ha="center", va="top", family="monospace", fontweight="bold", color=GOOD if ok else BAD)
     fig.subplots_adjust(wspace=0.04)
     save(fig, "smoothing.png")

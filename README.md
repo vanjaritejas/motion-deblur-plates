@@ -97,7 +97,7 @@ Noise is the main weakness, and it **breaks the estimator before it breaks the d
 
 ![Too little, auto and too much smoothing on a 35px blur](docs/smoothing.png)
 
-The regularisation strength trades noise and ringing (too little) against softness (too much). Too much smoothing leaves the trailing edge of the blur in place, and OCR reads it as extra characters (`5180` → `518011`). The automatic setting scales with blur length. The app also has a slider for it.
+The regularisation strength trades noise and ringing (too little) against softness (too much). Too much smoothing leaves the trailing edge of the blur in place, and raw OCR reads it as extra characters (`5180` → `518011`). The format check trims those, but it's better not to create them. The automatic setting scales with blur length. The app also has a slider for it.
 
 ### Failure cases
 
