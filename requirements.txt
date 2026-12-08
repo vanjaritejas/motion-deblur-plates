@@ -1,0 +1,4 @@
+numpy
+opencv-python-headless
+flask
+pyobjc-framework-Vision; sys_platform == 'darwin'
