@@ -107,7 +107,34 @@ All 7 raw-OCR failures happen at 40–50px blur (4 at 0°, 3 at 20°) and follow
 - **Ghost characters.** Ringing at the right end of the plate looks like extra glyphs: `DL81XV1013` → `DL81XV101311`, `MH72EK6867` → `MH72EK6867L`.
 - **Look-alike glyphs.** Residual blur swaps similar shapes, mostly in the first two letters: `GJ` → `G3`, `CJ` or `CU`, and `DL` → `OL`.
 
-## Web app
+## Website (runs in your browser)
+
+**Live demo: https://vanjaritejas.github.io/motion-deblur-plates/**
+
+[`docs/`](docs/) is a static website with the same pipeline ported to JavaScript, so it can be hosted for free on GitHub Pages. Photos are processed on the visitor's device and never uploaded.
+- [`docs/js/deblur.js`](docs/js/deblur.js): cepstrum blur estimation and Wiener deconvolution. It runs in a Web Worker, so the page doesn't freeze.
+- [`docs/js/plate_format.js`](docs/js/plate_format.js): the plate-format check
+- OCR uses [Tesseract.js](https://github.com/naptha/tesseract.js), loaded from a CDN (about 5 MB, the first time only)
+- The page has a before/after comparison slider, drag-to-crop around the plate, and live length/angle/smoothing sliders
+
+The JS port gives the same blur estimates as Python (within 0.1px and 0.2°). It adds a small flat regularisation term, because its power-of-two FFT grid otherwise lets ringing through on long diagonal blurs. Browser OCR (Tesseract) is weaker than Apple Vision. On 64 held-out images run through the website itself:
+
+| Blur | Read before deblur | Read after deblur |
+|---|---|---|
+| 20px | 13% | **100%** |
+| 30px | 0% | **94%** |
+| 40px | 0% | 38% |
+| 50px | 0% | 44% |
+| **All** | **3%** | **69%** |
+
+Deblurring is identical. The drop at 40–50px is Tesseract struggling with leftover ringing, which Apple Vision handles better. The site marks readings under 50% confidence as low confidence.
+
+To run it locally:
+```bash
+python -m http.server 8080 --directory docs   # then open http://localhost:8080
+```
+
+## Local web app (Python)
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
@@ -139,7 +166,8 @@ deblur/core.py           blur estimation (cepstrum), PSF, Wiener/CLS deconvoluti
 deblur/ocr.py            Apple Vision OCR, plate selection, look-alike letter mapping, metrics
 deblur/plate_format.py   Indian plate-format check and repair
 tests/                   unit tests for the format check
-app.py, templates/       Flask web app
+app.py, templates/       Flask web app (Python, Apple Vision OCR)
+docs/index.html, docs/js/   static website (JavaScript port, Tesseract.js OCR)
 scripts/benchmark.py     full benchmark -> results/*.csv
 scripts/make_figures.py  README figures -> docs/*.png
 evaluate.py              quick sanity check

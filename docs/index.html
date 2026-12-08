@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unblur — remove motion blur from number plates</title>
+<meta name="description" content="Remove motion blur from photos of fast-moving cars and read the number plate. Runs entirely in your browser; your photo is never uploaded.">
+<style>
+  :root {
+    --bg:#0e1014; --panel:#161920; --panel2:#1c2029; --line:#2a2f3a; --text:#e8eaef; --muted:#8d94a3;
+    --accent:#4f8cff; --good:#2fbf71; --bad:#ff6b6b; --radius:12px;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; font:16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .wrap { max-width:1120px; margin:0 auto; padding:0 24px; }
+
+  nav { display:flex; align-items:center; justify-content:space-between; padding:18px 0; }
+  nav .brand { font-weight:700; letter-spacing:-.01em; color:var(--text); font-size:17px; }
+  nav .links { display:flex; gap:22px; font-size:14px; }
+  nav .links a { color:var(--muted); }
+  nav .links a:hover { color:var(--text); text-decoration:none; }
+
+  .hero { padding:44px 0 28px; }
+  .hero h1 { font-size:clamp(30px, 4.4vw, 48px); line-height:1.1; letter-spacing:-.025em; margin:0 0 14px; max-width:780px; }
+  .hero p { color:var(--muted); font-size:18px; max-width:640px; margin:0; }
+  .pills { display:flex; flex-wrap:wrap; gap:8px; margin-top:20px; }
+  .pill { font-size:13px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:5px 12px; }
+  .pill b { color:var(--text); font-weight:600; }
+
+  /* tool */
+  .tool { display:grid; grid-template-columns:300px 1fr; gap:20px; margin:26px 0 70px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:18px; }
+  #drop { border:2px dashed var(--line); border-radius:10px; padding:26px 12px; text-align:center; cursor:pointer; color:var(--muted); transition:border-color .15s; }
+  #drop:hover, #drop.over { border-color:var(--accent); color:var(--text); }
+  #drop strong { color:var(--text); display:block; margin-bottom:2px; }
+  .sub { font-size:13px; color:var(--muted); margin:14px 0 6px; }
+  .samples { display:flex; flex-wrap:wrap; gap:6px; }
+  .samples button { font-size:12px; padding:4px 9px; }
+  label { display:block; margin-top:14px; font-size:13px; color:var(--muted); }
+  .row { display:flex; justify-content:space-between; align-items:center; }
+  .row span { color:var(--text); font-variant-numeric:tabular-nums; }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  button { font:inherit; font-size:14px; padding:8px 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel2); color:var(--text); cursor:pointer; }
+  button:hover:not(:disabled) { border-color:#3a4150; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.45; cursor:default; }
+  .btns { display:grid; gap:8px; margin-top:16px; }
+  .btn2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  #status { margin-top:12px; font-size:13px; color:var(--muted); min-height:40px; }
+  #status.err { color:var(--bad); }
+
+  .view { display:flex; flex-direction:column; gap:16px; min-width:0; }
+  .stage { position:relative; background:#000; border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; min-height:260px; display:flex; align-items:center; justify-content:center; user-select:none; }
+  .stage .empty { color:var(--muted); padding:40px; text-align:center; }
+  .cmp { position:relative; line-height:0; max-width:100%; touch-action:none; }
+  .cmp canvas { display:block; max-width:100%; height:auto; }
+  .cmp #outCv { position:absolute; inset:0; width:100%; height:100%; clip-path:inset(0 0 0 50%); }
+  .handle { position:absolute; top:0; bottom:0; left:50%; width:2px; background:#fff; transform:translateX(-1px); cursor:ew-resize; }
+  .handle::after { content:"‹ ›"; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:34px; height:34px; display:flex; align-items:center; justify-content:center; background:#fff; color:#111; font:700 18px/1 system-ui; border-radius:50%; box-shadow:0 2px 8px rgba(0,0,0,.4); }
+  .tag { position:absolute; top:10px; font:600 11px/1 system-ui; letter-spacing:.06em; text-transform:uppercase; background:rgba(0,0,0,.65); color:#fff; padding:6px 8px; border-radius:6px; pointer-events:none; }
+  .tag.l { left:10px; } .tag.r { right:10px; }
+  .cropbox { position:absolute; border:2px solid var(--accent); background:rgba(79,140,255,.12); pointer-events:none; }
+  .cropping .cmp { cursor:crosshair; }
+  .cropping .handle { display:none; }
+
+  .reads { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .read { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px; }
+  .read.best { border-color:var(--good); }
+  .read .lbl { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+  .read .txt { font:600 26px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing:.08em; margin-top:4px; word-break:break-all; }
+  .read .txt.none { color:var(--muted); font:italic 15px/2.3 -apple-system, system-ui, sans-serif; letter-spacing:0; }
+  .read .meta { color:var(--muted); font-size:12px; }
+  .note { color:var(--muted); font-size:12px; margin:0; }
+
+  /* content sections */
+  section.content { padding:56px 0; border-top:1px solid var(--line); }
+  section.content h2 { font-size:28px; letter-spacing:-.02em; margin:0 0 8px; }
+  section.content .lead { color:var(--muted); max-width:700px; margin:0 0 28px; }
+  .fig { background:#fff; border-radius:var(--radius); padding:14px; }
+  .fig img { width:100%; display:block; }
+  .steps { display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; margin-top:22px; }
+  .step { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:16px; }
+  .step b { display:block; margin-bottom:4px; }
+  .step p { margin:0; color:var(--muted); font-size:14px; }
+  .stats { display:grid; grid-template-columns:repeat(4, 1fr); gap:16px; margin-bottom:24px; }
+  .stat { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:16px; }
+  .stat .n { font-size:30px; font-weight:700; letter-spacing:-.02em; }
+  .stat .d { color:var(--muted); font-size:13px; }
+  ul.limits { color:var(--muted); padding-left:20px; max-width:760px; }
+  ul.limits li { margin:6px 0; }
+  ul.limits b { color:var(--text); font-weight:600; }
+  .tbl { border-collapse:collapse; width:100%; max-width:640px; font-size:15px; }
+  .tbl th, .tbl td { text-align:left; padding:9px 14px; border-bottom:1px solid var(--line); }
+  .tbl th { color:var(--muted); font-weight:500; font-size:13px; }
+  .tbl td { font-variant-numeric:tabular-nums; }
+  footer { border-top:1px solid var(--line); padding:26px 0 40px; color:var(--muted); font-size:14px; }
+
+  @media (max-width: 880px) {
+    .tool { grid-template-columns:1fr; }
+    .reads, .steps { grid-template-columns:1fr; }
+    .stats { grid-template-columns:1fr 1fr; }
+    nav .links { display:none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <span class="brand">Unblur</span>
+    <div class="links">
+      <a href="#how">How it works</a>
+      <a href="#results">Results</a>
+      <a href="#limits">Limitations</a>
+      <a href="https://github.com/vanjaritejas/motion-deblur-plates">GitHub</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <h1>Read the number plate of a car that drove past too fast.</h1>
+    <p>Drop in a photo with motion blur. The blur's length and direction are measured from the image itself, reversed, and the plate is read with OCR.</p>
+    <div class="pills">
+      <span class="pill"><b>Private:</b> runs in your browser, nothing is uploaded</span>
+      <span class="pill"><b>0% → 94%</b> plates read at 30px of blur, in this browser</span>
+      <span class="pill">No AI model, just signal processing</span>
+    </div>
+  </header>
+
+  <main class="tool" id="tool">
+    <aside class="panel">
+      <div id="drop" role="button" tabindex="0"><strong>Drop a photo here</strong>or click to choose · paste works too</div>
+      <input id="file" type="file" accept="image/*" hidden>
+      <div class="sub">Or try a sample (blur length in px):</div>
+      <div class="samples">
+        <button data-sample="plate_blur_L15_A0.png">15px</button>
+        <button data-sample="plate_blur_L20_A10.png">20px, tilted</button>
+        <button data-sample="plate_blur_L25_A0.png">25px</button>
+        <button data-sample="plate_blur_L35_A0.png">35px</button>
+        <button data-sample="plate_blur_L45_A0.png">45px, hard</button>
+      </div>
+
+      <label><div class="row">Blur length (px) <span id="lenV">auto</span></div>
+        <input id="len" type="range" min="1" max="90" step="0.5" value="1" disabled></label>
+      <label><div class="row">Blur angle (°) <span id="angV">auto</span></div>
+        <input id="ang" type="range" min="0" max="179.5" step="0.5" value="0" disabled></label>
+      <label><div class="row">Smoothing <span id="strV">auto</span></div>
+        <input id="str" type="range" min="-3" max="-0.5" step="0.05" value="-2" disabled></label>
+
+      <div class="btns">
+        <div class="btn2">
+          <button id="crop" disabled title="Drag a box around the plate">Select plate</button>
+          <button id="uncrop" disabled>Whole image</button>
+        </div>
+        <button id="auto" disabled>Reset to auto-detect</button>
+        <button id="dl" class="primary" disabled>Download result</button>
+      </div>
+      <div id="status" aria-live="polite"></div>
+    </aside>
+
+    <div class="view">
+      <div class="stage" id="stage">
+        <div class="empty" id="empty">Your before / after comparison appears here.</div>
+        <div class="cmp" id="cmp" hidden>
+          <canvas id="inCv"></canvas>
+          <canvas id="outCv"></canvas>
+          <div class="handle" id="handle"></div>
+          <span class="tag l">Blurred</span><span class="tag r">Deblurred</span>
+          <div class="cropbox" id="cropbox" hidden></div>
+        </div>
+      </div>
+      <div class="reads" id="reads" hidden>
+        <div class="read" id="readIn"><div class="lbl">Plate read from input</div><div class="txt"></div><div class="meta"></div></div>
+        <div class="read" id="readOut"><div class="lbl">Plate read after deblur</div><div class="txt"></div><div class="meta"></div></div>
+      </div>
+      <p class="note" id="ocrNote" hidden>OCR runs in your browser with Tesseract (downloads about 5 MB the first time). Readings are checked against the Indian plate format (e.g. MH 12 AB 1234) and repaired where a look-alike character breaks it. OCR can still be wrong, so check the image yourself.</p>
+    </div>
+  </main>
+</div>
+
+<section class="content" id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <p class="lead">A moving car smears every point of the plate into a short straight line. If you know that line's length and direction, you can undo it. The trick is measuring it from the blurred photo alone.</p>
+    <div class="fig"><img src="how_it_works.png" alt="Pipeline: blurred input, its spectrum, the cepstrum peak, the estimated blur kernel, and the deblurred result" loading="lazy"></div>
+    <div class="steps">
+      <div class="step"><b>1. Measure the blur</b><p>Motion blur leaves evenly spaced dark stripes in the image's frequency spectrum. In the cepstrum they collapse into one dark dot, whose distance from the centre is the blur length and whose direction is the angle.</p></div>
+      <div class="step"><b>2. Reverse it</b><p>A regularised Wiener filter divides the blur back out, frequency by frequency. Smoothing is held back where the blur destroyed information, so noise isn't blown up.</p></div>
+      <div class="step"><b>3. Read the plate</b><p>OCR reads both images. The result is checked against the plate-number format, which catches look-alike mistakes such as a "3" read where a "J" should be.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="content" id="results">
+  <div class="wrap">
+    <h2>Results</h2>
+    <p class="lead">Tested on 320 synthetic plates (8 plate numbers × 10 blur lengths × 4 angles) and checked on a held-out set of 320 more. The cards and chart use the Python version with Apple's OCR. The OCR in this website (Tesseract) is weaker; see the table below.</p>
+    <div class="stats">
+      <div class="stat"><div class="n">38% → 98%</div><div class="d">plates read exactly right, before → after deblurring</div></div>
+      <div class="stat"><div class="n">99.7%</div><div class="d">with the plate-format check, on the held-out set</div></div>
+      <div class="stat"><div class="n">≤ 0.6px</div><div class="d">worst error when measuring blur length</div></div>
+      <div class="stat"><div class="n">0% → 100%</div><div class="d">plates read at 35px of blur</div></div>
+    </div>
+    <div class="fig"><img src="ocr_accuracy.png" alt="Chart: plates and characters read correctly vs blur length, for the blurred input, after deblurring, and with the format check" loading="lazy"></div>
+    <h3 style="margin:34px 0 6px">This website, in the browser</h3>
+    <p class="lead" style="margin-bottom:14px">64 held-out test images, 16 per blur length, run through this page. Deblurring is the same as in Python; the difference is the OCR.</p>
+    <table class="tbl">
+      <thead><tr><th>Blur length</th><th>Plate read before deblurring</th><th>After deblurring</th></tr></thead>
+      <tbody>
+        <tr><td>20px</td><td>13%</td><td><b>100%</b></td></tr>
+        <tr><td>30px</td><td>0%</td><td><b>94%</b></td></tr>
+        <tr><td>40px</td><td>0%</td><td>38%</td></tr>
+        <tr><td>50px</td><td>0%</td><td>44%</td></tr>
+        <tr><td><b>All</b></td><td><b>3%</b></td><td><b>69%</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="content" id="limits">
+  <div class="wrap">
+    <h2>Limitations</h2>
+    <ul class="limits">
+      <li><b>Straight, even blur only.</b> It assumes the whole image moved the same way. For real photos, use <i>Select plate</i> to crop to just the plate.</li>
+      <li><b>Noise breaks it.</b> In dark, grainy photos the blur measurement fails. Set the length and angle by hand with the sliders.</li>
+      <li><b>Tested on synthetic plates.</b> Real cameras add compression, rolling shutter and defocus, so expect worse results than the numbers above.</li>
+      <li><b>Indian plate format.</b> The format check only knows Indian plates. Other plates are still read, just not repaired.</li>
+      <li><b>Not evidence.</b> The output is a reconstruction, and OCR can be confidently wrong.</li>
+    </ul>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">Built by Tejas Vanjari · <a href="https://github.com/vanjaritejas/motion-deblur-plates">Source code and full results on GitHub</a></div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
